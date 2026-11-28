@@ -19,8 +19,9 @@ struct PairingView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 step(1, "Turn the mouse over and press the Easy-Switch button to pick the channel you want to use with the receiver.")
-                step(2, "Hold the button for about 3 seconds, until its light flashes quickly.")
-                step(3, "Click Start Pairing. (Doing this first works too.)")
+                step(2, "Hold the button for about 3 seconds, until its light flashes quickly. This clears that channel.")
+                step(3, "Switch the mouse off, then click Start Pairing. You can press Return instead.")
+                step(4, "Switch the mouse back on, close to the receiver.")
             }
 
             statusRow.frame(minHeight: 24)

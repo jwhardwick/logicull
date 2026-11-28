@@ -215,6 +215,7 @@ final class HIDPPChannel {
     // MARK: Pairing (Unifying receivers)
 
     func startPairing(seconds: UInt8 = 60) {
+        Log.info("\(name): pairing requested (\(seconds) s)")
         send(HIDPP.openPairingLock(seconds: seconds)) { [weak self] reply in
             guard let self else { return }
             if reply?.isError ?? true {
@@ -225,6 +226,7 @@ final class HIDPPChannel {
     }
 
     func cancelPairing() {
+        Log.info("\(name): pairing cancelled by user")
         guard pairingOpen else { return }
         send(HIDPP.closePairingLock()) { _ in }
     }

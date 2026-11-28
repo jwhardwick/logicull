@@ -16,10 +16,17 @@ down = App Exposé, left/right = previous/next Space.
 
 ## Supported hardware
 
-- **Tested:** MX Master 3 over Bluetooth.
-- **Should work:** MX Master 3 through a Logi Bolt or Unifying receiver.
+- **Tested:** MX Master 3 over Bluetooth and through a Unifying receiver (including pairing, see below).
+- **Untested:** Logi Bolt receivers. Pairing with one isn't supported.
 - **Untested:** other HID++ 2.0 Logitech mice. Any mouse with the same control IDs (see below)
   will probably just work.
+
+## Pairing with a Unifying receiver
+
+1. Plug in the receiver and choose **Pair Mouse with USB Receiver…** from the menu-bar icon.
+2. Pick a channel with the mouse's Easy-Switch button, then hold the button for 3 seconds until the
+   light flashes quickly. This clears that channel.
+3. Switch the mouse off, click **Start Pairing** (or press Return), then switch the mouse back on.
 
 ## Build and install
 
