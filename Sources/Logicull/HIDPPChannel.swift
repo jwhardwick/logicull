@@ -52,6 +52,8 @@ final class HIDPPChannel {
     }
 
     private var pairingOpen = false
+    private var retry = ProbeRetry()
+    private var retryPending = false
 
     init(device: IOHIDDevice, mapping: Mapping) {
         self.device = device
@@ -107,8 +109,9 @@ final class HIDPPChannel {
         for idx in ready.keys { applyDiversion(idx) }
     }
 
-    /// Forget what we think is applied and re-send everything (after wake, or on user request).
+    /// Forget what we think is applied and re-send everything (after wake or unlock, or on user request).
     func reapply() {
+        retry.reset()
         for idx in indices {
             if ready[idx] != nil {
                 ready[idx]!.applied = [:]
@@ -149,6 +152,8 @@ final class HIDPPChannel {
             guard let self, !stale() else { return }
             guard let reply, !reply.isError, let fi = reply.params.first, fi != 0 else {
                 self.probing.remove(idx)
+                // An empty receiver slot answers with an error; a Bluetooth mouse that fails needs another go.
+                if !self.isReceiver { self.retryProbe(idx) }
                 if self.isReceiver {
                     let why = reply.map { $0.isError ? "offline or empty (error \($0.params.dropFirst().first ?? 0))" : "no reprogrammable buttons" } ?? "no reply"
                     Log.info("\(self.name): slot \(idx): \(why)")
@@ -161,6 +166,7 @@ final class HIDPPChannel {
                 guard !stale() else { return }
                 guard let reply, !reply.isError, let count = reply.params.first else {
                     self.probing.remove(idx)
+                    self.retryProbe(idx)
                     return
                 }
                 self.readCidInfo(idx, state: st, index: 0, count: count, stale: stale)
@@ -203,8 +209,24 @@ final class HIDPPChannel {
         }
     }
 
+    private func retryProbe(_ idx: UInt8) {
+        guard !retryPending else { return }
+        guard let delay = retry.nextDelay() else {
+            Log.info("\(name): giving up until the next unlock, wake or reconnect")
+            return
+        }
+        Log.info("\(name): setup failed, retrying in \(Int(delay)) s")
+        retryPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.retryPending = false
+            if self.ready[idx] == nil { self.probe(idx) }
+        }
+    }
+
     private func markReady(_ idx: UInt8, _ st: IndexState) {
         probing.remove(idx)
+        retry.reset()
         ready[idx] = st
         let names = st.available.map(\.rawValue).sorted().joined(separator: ", ")
         Log.info("\(st.name ?? name) [\(transport), index \(String(idx, radix: 16))]: reprog feature at \(st.reprogIndex), buttons: \(names)\(st.rawXY ? ", thumb rawXY" : "")")
@@ -339,7 +361,16 @@ final class HIDPPChannel {
 
     @discardableResult
     private func write(_ bytes: [UInt8]) -> Bool {
-        let result = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(bytes[0]), bytes, bytes.count)
+        var result = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(bytes[0]), bytes, bytes.count)
+        if result == kIOReturnNotPermitted || result == kIOReturnNotOpen {
+            // Seen when a mouse connects while the screen is locked. Reopening succeeds but the write is
+            // still refused until unlock, which triggers reapply(). Kept in case the device was never opened.
+            let opened = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
+            Log.info("\(name): write refused (0x\(String(UInt32(bitPattern: result), radix: 16))), reopen returned 0x\(String(UInt32(bitPattern: opened), radix: 16))")
+            if opened == kIOReturnSuccess {
+                result = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(bytes[0]), bytes, bytes.count)
+            }
+        }
         if result != kIOReturnSuccess {
             Log.info("\(name): write failed (0x\(String(UInt32(bitPattern: result), radix: 16)))")
             return false

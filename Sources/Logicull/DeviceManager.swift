@@ -69,6 +69,13 @@ final class DeviceManager {
             Log.info("Woke from sleep, re-applying")
             self?.reapply()
         }
+        // A mouse that connects while the screen is locked can't be set up until it's unlocked.
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
+        ) { [weak self] _ in
+            Log.info("Screen unlocked, re-applying")
+            self?.reapply()
+        }
         refreshStatus()
     }
 
