@@ -93,7 +93,9 @@ To support another mouse, check its control IDs (Solaar's `solaar show` lists th
 - **Mission Control works but shortcuts and Spaces don't:** grant Accessibility.
 - **Stopped working after the mouse slept:** choose **Re-apply** or turn the mouse off and on.
   Please open an issue if this happens.
-- **Logs:** run `~/Applications/Logicull.app/Contents/MacOS/Logicull` from a terminal.
+- **Logs:** quit Logicull, then run `open --stderr /tmp/logicull.log ~/Applications/Logicull.app`
+  and read `/tmp/logicull.log`. Launching the binary directly from a terminal makes macOS check the
+  terminal's permissions instead of Logicull's.
 
 ## License
 
