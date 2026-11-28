@@ -112,6 +112,29 @@ final class HIDPPTests: XCTestCase {
         XCTAssertTrue(HIDPPMessage(bytes: [0x10, 0xFF, 0x8F, 0x81, 0x00, 0x02, 0x00])!.isReply(to: read))
     }
 
+    func testPairingLockRequests() {
+        XCTAssertEqual(HIDPP.openPairingLock(seconds: 60), [0x10, 0xFF, 0x80, 0xB2, 0x01, 0x00, 0x3C])
+        XCTAssertEqual(HIDPP.closePairingLock(), [0x10, 0xFF, 0x80, 0xB2, 0x02, 0x00, 0x00])
+    }
+
+    func testPairingLockStatus() {
+        let opened = HIDPPMessage(bytes: [0x10, 0xFF, 0x4A, 0x01, 0x00, 0x00, 0x00])!
+        XCTAssertEqual(opened.pairingLockStatus?.open, true)
+        let timedOut = HIDPPMessage(bytes: [0x10, 0xFF, 0x4A, 0x00, 0x01, 0x00, 0x00])!
+        XCTAssertEqual(timedOut.pairingLockStatus?.open, false)
+        XCTAssertEqual(timedOut.pairingLockStatus?.error, 0x01)
+        XCTAssertNil(HIDPPMessage(bytes: [0x10, 0xFF, 0x41, 0x04, 0x00, 0x82, 0x40])!.pairingLockStatus)
+    }
+
+    func testPairedDeviceName() {
+        XCTAssertEqual(HIDPP.readPairedName(deviceIndex: 1), [0x10, 0xFF, 0x83, 0xB5, 0x40, 0x00, 0x00])
+        XCTAssertEqual(HIDPP.readPairedName(deviceIndex: 3)[4], 0x42)
+        let params: [UInt8] = [0x40, 0x0B] + Array("MX Master 3".utf8) + [0, 0, 0]
+        XCTAssertEqual(HIDPP.parsePairedName(params), "MX Master 3")
+        XCTAssertNil(HIDPP.parsePairedName([0x40, 0x00]))
+        XCTAssertNil(HIDPP.parsePairedName([0x40, 0x20, 0x41]))   // length longer than data
+    }
+
     func testCidInfo() {
         let info = CidInfo(params: [0x00, 0xC3, 0x00, 0xC3, 0x30, 0, 0, 0, 0x01])!
         XCTAssertEqual(info.cid, 0x00C3)

@@ -13,6 +13,7 @@ final class HIDPPChannel {
     var onButton: ((MouseButton, _ pressed: Bool) -> Void)?
     var onRawXY: ((Int, Int) -> Void)?
     var onChange: (() -> Void)?
+    var onPairing: ((PairingEvent) -> Void)?
 
     private(set) var mapping: Mapping
 
@@ -23,6 +24,7 @@ final class HIDPPChannel {
         var rawXY = false
         var applied: [MouseButton: Bool] = [:]
         var tracker = ButtonStateTracker()
+        var name: String?
     }
 
     private let indices: [UInt8]
@@ -43,6 +45,13 @@ final class HIDPPChannel {
 
     /// Buttons ready to use, across all device indices on this channel.
     var readyButtons: Set<MouseButton> { ready.values.reduce(into: []) { $0.formUnion($1.available) } }
+
+    /// The mouse's name when it's behind a receiver, otherwise the interface's own name.
+    var displayName: String {
+        ready.values.first(where: { !$0.available.isEmpty })?.name ?? name
+    }
+
+    private var pairingOpen = false
 
     init(device: IOHIDDevice, mapping: Mapping) {
         self.device = device
@@ -185,13 +194,39 @@ final class HIDPPChannel {
             guard let self, !stale() else { return }
             var st = state
             if let reply, !reply.isError, let fi = reply.params.first, fi != 0 { st.wirelessIndex = fi }
-            self.probing.remove(idx)
-            self.ready[idx] = st
-            let names = st.available.map(\.rawValue).sorted().joined(separator: ", ")
-            Log.info("\(self.name) [\(self.transport), index \(String(idx, radix: 16))]: reprog feature at \(st.reprogIndex), buttons: \(names)\(st.rawXY ? ", thumb rawXY" : "")")
-            self.applyDiversion(idx)
-            self.onChange?()
+            guard self.isReceiver else { return self.markReady(idx, st) }
+            self.send(HIDPP.readPairedName(deviceIndex: idx)) { reply in
+                guard !stale() else { return }
+                if let reply, !reply.isError { st.name = HIDPP.parsePairedName(reply.params) }
+                self.markReady(idx, st)
+            }
         }
+    }
+
+    private func markReady(_ idx: UInt8, _ st: IndexState) {
+        probing.remove(idx)
+        ready[idx] = st
+        let names = st.available.map(\.rawValue).sorted().joined(separator: ", ")
+        Log.info("\(st.name ?? name) [\(transport), index \(String(idx, radix: 16))]: reprog feature at \(st.reprogIndex), buttons: \(names)\(st.rawXY ? ", thumb rawXY" : "")")
+        applyDiversion(idx)
+        onChange?()
+    }
+
+    // MARK: Pairing (Unifying receivers)
+
+    func startPairing(seconds: UInt8 = 60) {
+        send(HIDPP.openPairingLock(seconds: seconds)) { [weak self] reply in
+            guard let self else { return }
+            if reply?.isError ?? true {
+                Log.info("\(self.name): receiver refused to open for pairing")
+                self.onPairing?(.failed("This receiver can't be paired from Logicull (Logi Bolt receivers aren't supported yet)."))
+            }
+        }
+    }
+
+    func cancelPairing() {
+        guard pairingOpen else { return }
+        send(HIDPP.closePairingLock()) { _ in }
     }
 
     // MARK: Diversion
@@ -227,8 +262,16 @@ final class HIDPPChannel {
             return
         }
 
+        if let lock = msg.pairingLockStatus {
+            pairingOpen = lock.open
+            Log.info("\(name): pairing \(lock.open ? "open" : "closed (code \(lock.error))")")
+            onPairing?(lock.open ? .waiting : .closed(error: lock.error))
+            return
+        }
+
         if msg.isDeviceConnection {
             let linkUp = (msg.params.first ?? 0) & 0x40 == 0
+            if linkUp && pairingOpen { onPairing?(.paired) }
             Log.info("\(name): device \(msg.deviceIndex) \(linkUp ? "connected" : "disconnected")")
             reset(msg.deviceIndex)
             if linkUp { reprobeSoon(msg.deviceIndex) }
@@ -302,3 +345,4 @@ final class HIDPPChannel {
         return true
     }
 }
+

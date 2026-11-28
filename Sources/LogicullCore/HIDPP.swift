@@ -75,6 +75,32 @@ public enum HIDPP {
         return [current[0], current[1] | 0x01, current[2]]
     }
 
+    /// Register 0xB2 (Unifying pairing): 0x01 opens the lock so a device in pairing mode can pair,
+    /// 0x02 closes it. The receiver answers with 0x4A lock-status notifications, and a new device
+    /// shows up as a 0x41 connection notification.
+    public static let registerPairing: UInt8 = 0xB2
+
+    public static func openPairingLock(seconds: UInt8) -> [UInt8] {
+        writeRegister(deviceIndex: 0xFF, register: registerPairing, value: [0x01, 0x00, seconds])
+    }
+
+    public static func closePairingLock() -> [UInt8] {
+        writeRegister(deviceIndex: 0xFF, register: registerPairing, value: [0x02, 0x00, 0x00])
+    }
+
+    /// Long register 0xB5, sub-register 0x40 + (slot − 1): the paired device's name.
+    public static func readPairedName(deviceIndex: UInt8) -> [UInt8] {
+        [reportShort, 0xFF, 0x83, 0xB5, 0x40 &+ (deviceIndex &- 1), 0, 0]
+    }
+
+    /// Reply params: [sub-register, length, name bytes…].
+    public static func parsePairedName(_ params: [UInt8]) -> String? {
+        guard params.count >= 2 else { return nil }
+        let length = Int(params[1])
+        guard length > 0, params.count >= 2 + length else { return nil }
+        return String(decoding: params[2..<(2 + length)], as: UTF8.self)
+    }
+
     /// setCidReporting flags: bit0 divert, bit1 divert-valid, bit4 rawXY, bit5 rawXY-valid.
     /// Persist bits (2, 3) are never set, so the mouse reverts on its own after a power cycle.
     public static func divertFlags(divert: Bool, rawXY: Bool) -> UInt8 {
@@ -131,6 +157,15 @@ public struct HIDPPMessage: Equatable {
 
     /// Receiver notification (HID++ 1.0 sub-ID 0x41): a paired device connected or disconnected.
     public var isDeviceConnection: Bool { reportID == HIDPP.reportShort && featureIndex == 0x41 }
+
+    /// Receiver notification 0x4A: pairing lock opened or closed. `error` is 0 for none,
+    /// 1 timeout, 2 unsupported device, 3 too many devices, 6 connection sequence timeout.
+    public var pairingLockStatus: (open: Bool, error: UInt8)? {
+        guard reportID == HIDPP.reportShort, featureIndex == 0x4A else { return nil }
+        let err = params.first ?? 0
+        let byte3 = function << 4 | softwareID   // for HID++ 1.0 notifications byte 3 is a plain flags byte
+        return (byte3 & 0x01 != 0, err)
+    }
 
     /// True when this message answers `request` (successfully or with an error).
     public func isReply(to request: [UInt8]) -> Bool {

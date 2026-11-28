@@ -23,6 +23,9 @@ final class DeviceManager {
     var onButton: ((MouseButton, _ pressed: Bool) -> Void)?
     var onRawXY: ((Int, Int) -> Void)?
     var onStatusChange: (() -> Void)?
+    var onPairing: ((PairingEvent) -> Void)?
+
+    var hasReceiver: Bool { channels.values.contains { $0.isReceiver } }
 
     private(set) var status = DeviceStatus()
 
@@ -82,11 +85,23 @@ final class DeviceManager {
         channels.values.forEach { $0.undivertAll() }
     }
 
+    /// Opens the first receiver for pairing. Returns false when no receiver is plugged in.
+    @discardableResult
+    func startPairing() -> Bool {
+        guard let receiver = channels.values.first(where: { $0.isReceiver }) else { return false }
+        receiver.startPairing()
+        return true
+    }
+
+    func cancelPairing() {
+        channels.values.filter(\.isReceiver).forEach { $0.cancelPairing() }
+    }
+
     func refreshStatus() {
         var s = DeviceStatus()
         s.inputMonitoringGranted = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
         if let active = channels.values.first(where: { !$0.readyButtons.isEmpty }) {
-            s.name = active.name
+            s.name = active.displayName
             s.transport = active.transport
             s.readyButtons = active.readyButtons
         }
@@ -102,6 +117,7 @@ final class DeviceManager {
         channel.onButton = { [weak self] button, pressed in self?.button(button, pressed) }
         channel.onRawXY = { [weak self] dx, dy in self?.onRawXY?(dx, dy) }
         channel.onChange = { [weak self] in self?.refreshStatus() }
+        channel.onPairing = { [weak self] event in self?.onPairing?(event) }
         channels[ObjectIdentifier(device)] = channel
         Log.info("Found \(channel.name) (\(channel.transport))")
         channel.probeAll()

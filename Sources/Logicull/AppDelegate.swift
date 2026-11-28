@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let accessibilityItem = NSMenuItem(title: "⚠ Accessibility not granted…", action: nil, keyEquivalent: "")
     private let loginItem = NSMenuItem(title: "Open at Login", action: nil, keyEquivalent: "")
     private var settingsWindow: NSWindow?
+    private var pairingWindow: NSWindow?
+    private let pairing = PairingModel()
+    private let pairItem = NSMenuItem(title: "Pair Mouse with USB Receiver…", action: nil, keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ note: Notification) {
         setUpMenu()
@@ -26,6 +29,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         devices.onButton = { [weak self] button, pressed in self?.button(button, pressed) }
         devices.onRawXY = { [weak self] dx, dy in self?.moved(dx, dy) }
         devices.onStatusChange = { [weak self] in self?.refreshStatus() }
+        devices.onPairing = { [weak self] event in self?.pairing.handle(event) }
+        pairing.start = { [weak self] in
+            guard let self else { return }
+            self.pairing.state = self.devices.startPairing() ? .waiting : .failed("No USB receiver found.")
+        }
+        pairing.cancel = { [weak self] in
+            self?.devices.cancelPairing()
+            self?.pairing.state = .idle
+        }
         devices.apply(store.mapping)
         devices.start()
 
@@ -89,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         accessibilityItem.isHidden = statusModel.accessibilityGranted || !store.usesAccessibility
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        pairItem.isHidden = !devices.hasReceiver
     }
 
     // MARK: Menu
@@ -107,6 +120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Re-apply", action: #selector(reapply), keyEquivalent: "r").target = self
+        pairItem.target = self
+        pairItem.action = #selector(showPairing)
+        menu.addItem(pairItem)
         loginItem.target = self
         loginItem.action = #selector(toggleLogin)
         menu.addItem(loginItem)
@@ -138,6 +154,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func showPairing() {
+        if pairingWindow == nil {
+            let view = PairingView(model: pairing) { [weak self] in self?.pairingWindow?.close() }
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.title = "Pair Mouse"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                guard let self else { return }
+                if self.pairing.state == .waiting { self.pairing.cancel() }
+                self.pairing.state = .idle
+            }
+            pairingWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        pairingWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func reapply() {
