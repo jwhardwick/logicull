@@ -92,6 +92,26 @@ final class HIDPPTests: XCTestCase {
         XCTAssertFalse(notIt.isDeviceConnection)  // long report with feature index 0x41 is an ordinary feature
     }
 
+    func testReceiverRegisterRequests() {
+        XCTAssertEqual(HIDPP.readRegister(deviceIndex: 0xFF, register: 0x00), [0x10, 0xFF, 0x81, 0x00, 0, 0, 0])
+        XCTAssertEqual(HIDPP.writeRegister(deviceIndex: 0xFF, register: 0x02, value: [0x02, 0, 0]),
+                       [0x10, 0xFF, 0x80, 0x02, 0x02, 0, 0])
+    }
+
+    func testEnableWirelessNotificationsKeepsOtherFlags() {
+        XCTAssertEqual(HIDPP.withWirelessNotifications([0x00, 0x00, 0x00]), [0x00, 0x01, 0x00])
+        XCTAssertEqual(HIDPP.withWirelessNotifications([0x10, 0x08, 0x02]), [0x10, 0x09, 0x02])
+        XCTAssertNil(HIDPP.withWirelessNotifications([0x00]))
+    }
+
+    func testRegisterReplyMatches() {
+        let read = HIDPP.readRegister(deviceIndex: 0xFF, register: 0x00)
+        XCTAssertTrue(HIDPPMessage(bytes: [0x10, 0xFF, 0x81, 0x00, 0x00, 0x00, 0x00])!.isReply(to: read))
+        XCTAssertFalse(HIDPPMessage(bytes: [0x10, 0xFF, 0x81, 0x02, 0x00, 0x01, 0x00])!.isReply(to: read))
+        // Error for "read register 0x00": 8F, original sub-ID 81, original address 00
+        XCTAssertTrue(HIDPPMessage(bytes: [0x10, 0xFF, 0x8F, 0x81, 0x00, 0x02, 0x00])!.isReply(to: read))
+    }
+
     func testCidInfo() {
         let info = CidInfo(params: [0x00, 0xC3, 0x00, 0xC3, 0x30, 0, 0, 0, 0x01])!
         XCTAssertEqual(info.cid, 0x00C3)

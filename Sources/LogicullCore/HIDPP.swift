@@ -52,6 +52,29 @@ public enum HIDPP {
                 params: [UInt8(cid >> 8), UInt8(cid & 0xFF), flags, 0x00, 0x00])
     }
 
+    // MARK: Receiver registers (HID++ 1.0, short reports)
+
+    /// Register 0x00: notification flags. Register 0x02: connection state (writing 0x02 makes the
+    /// receiver announce every connected device with a 0x41 notification).
+    public static let registerNotifications: UInt8 = 0x00
+    public static let registerConnectionState: UInt8 = 0x02
+
+    public static func readRegister(deviceIndex: UInt8, register: UInt8) -> [UInt8] {
+        [reportShort, deviceIndex, 0x81, register, 0, 0, 0]
+    }
+
+    public static func writeRegister(deviceIndex: UInt8, register: UInt8, value: [UInt8]) -> [UInt8] {
+        let v = Array((value + [0, 0, 0]).prefix(3))
+        return [reportShort, deviceIndex, 0x80, register] + v
+    }
+
+    /// The notification flags with "wireless notifications" (0x000100) turned on, others kept.
+    /// Receivers ship with it off, and without it they never report a mouse connecting.
+    public static func withWirelessNotifications(_ current: [UInt8]) -> [UInt8]? {
+        guard current.count >= 3 else { return nil }
+        return [current[0], current[1] | 0x01, current[2]]
+    }
+
     /// setCidReporting flags: bit0 divert, bit1 divert-valid, bit4 rawXY, bit5 rawXY-valid.
     /// Persist bits (2, 3) are never set, so the mouse reverts on its own after a power cycle.
     public static func divertFlags(divert: Bool, rawXY: Bool) -> UInt8 {

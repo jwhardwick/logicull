@@ -65,8 +65,32 @@ final class HIDPPChannel {
 
     // MARK: Public operations
 
+    var isReceiver: Bool { indices != [0xFF] }
+
     func probeAll() {
+        if isReceiver { enableConnectionNotifications() }
         for idx in indices { probe(idx) }
+    }
+
+    /// Receivers don't report a mouse connecting unless wireless notifications are on, and only
+    /// Logitech's own software normally turns them on. Turn them on, then ask the receiver to
+    /// announce whatever is connected right now.
+    private func enableConnectionNotifications() {
+        send(HIDPP.readRegister(deviceIndex: 0xFF, register: HIDPP.registerNotifications)) { [weak self] reply in
+            guard let self, let reply, !reply.isError,
+                  let flags = HIDPP.withWirelessNotifications(reply.params) else {
+                Log.info("\(self?.name ?? "Receiver"): couldn't read notification flags")
+                return
+            }
+            if flags != Array(reply.params.prefix(3)) {
+                self.send(HIDPP.writeRegister(deviceIndex: 0xFF, register: HIDPP.registerNotifications, value: flags)) { reply in
+                    let ok = reply.map { !$0.isError } ?? false
+                    Log.info("\(self.name): connection notifications \(ok ? "enabled" : "could not be enabled")")
+                }
+            }
+            self.send(HIDPP.writeRegister(deviceIndex: 0xFF, register: HIDPP.registerConnectionState,
+                                          value: [0x02, 0, 0])) { _ in }
+        }
     }
 
     func apply(_ mapping: Mapping) {
@@ -116,6 +140,10 @@ final class HIDPPChannel {
             guard let self, !stale() else { return }
             guard let reply, !reply.isError, let fi = reply.params.first, fi != 0 else {
                 self.probing.remove(idx)
+                if self.isReceiver {
+                    let why = reply.map { $0.isError ? "offline or empty (error \($0.params.dropFirst().first ?? 0))" : "no reprogrammable buttons" } ?? "no reply"
+                    Log.info("\(self.name): slot \(idx): \(why)")
+                }
                 return
             }
             var st = IndexState()
