@@ -120,7 +120,10 @@ final class DeviceManager {
     // MARK: Device callbacks
 
     private func added(_ device: IOHIDDevice) {
-        let channel = HIDPPChannel(device: device, mapping: mapping)
+        let channel = HIDPPChannel(
+            wire: IOHIDTransport(device: device), mapping: mapping,
+            schedule: { delay, item in DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item) },
+            log: Log.info)
         channel.onButton = { [weak self] button, pressed in self?.button(button, pressed) }
         channel.onRawXY = { [weak self] dx, dy in self?.onRawXY?(dx, dy) }
         channel.onChange = { [weak self] in self?.refreshStatus() }
@@ -132,6 +135,7 @@ final class DeviceManager {
 
     private func removed(_ device: IOHIDDevice) {
         if let ch = channels.removeValue(forKey: ObjectIdentifier(device)) {
+            ch.close()
             Log.info("Lost \(ch.name) (\(ch.transport))")
         }
         refreshStatus()

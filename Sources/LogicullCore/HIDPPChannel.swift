@@ -1,21 +1,21 @@
 import Foundation
-import IOKit.hid
-import LogicullCore
 
 /// One HID++ interface: either a receiver (devices at index 1–6) or a mouse connected directly
 /// over Bluetooth (index 0xFF). Owns a one-at-a-time request queue and, per device index, the
 /// discovered feature indices, which buttons can be diverted, and what we last applied.
-final class HIDPPChannel {
-    let device: IOHIDDevice
-    let name: String
-    let transport: String
+public final class HIDPPChannel {
+    private let wire: HIDPPTransport
+    private let schedule: HIDPPSchedule
+    private let log: (String) -> Void
+    public let name: String
+    public let transport: String
 
-    var onButton: ((MouseButton, _ pressed: Bool) -> Void)?
-    var onRawXY: ((Int, Int) -> Void)?
-    var onChange: (() -> Void)?
-    var onPairing: ((PairingEvent) -> Void)?
+    public var onButton: ((MouseButton, _ pressed: Bool) -> Void)?
+    public var onRawXY: ((Int, Int) -> Void)?
+    public var onChange: (() -> Void)?
+    public var onPairing: ((PairingEvent) -> Void)?
 
-    private(set) var mapping: Mapping
+    public private(set) var mapping: Mapping
 
     private struct IndexState {
         var reprogIndex: UInt8 = 0
@@ -41,13 +41,11 @@ final class HIDPPChannel {
     private var timeoutItem: DispatchWorkItem?
     private static let timeout: TimeInterval = 0.5
 
-    private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
-
     /// Buttons ready to use, across all device indices on this channel.
-    var readyButtons: Set<MouseButton> { ready.values.reduce(into: []) { $0.formUnion($1.available) } }
+    public var readyButtons: Set<MouseButton> { ready.values.reduce(into: []) { $0.formUnion($1.available) } }
 
     /// The mouse's name when it's behind a receiver, otherwise the interface's own name.
-    var displayName: String {
+    public var displayName: String {
         ready.values.first(where: { !$0.available.isEmpty })?.name ?? name
     }
 
@@ -55,30 +53,30 @@ final class HIDPPChannel {
     private var retry = ProbeRetry()
     private var retryPending = false
 
-    init(device: IOHIDDevice, mapping: Mapping) {
-        self.device = device
+    public init(wire: HIDPPTransport, mapping: Mapping, schedule: @escaping HIDPPSchedule,
+                log: @escaping (String) -> Void) {
+        self.wire = wire
         self.mapping = mapping
-        name = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String) ?? "Logitech device"
-        transport = (IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String) ?? "Unknown"
+        self.schedule = schedule
+        self.log = log
+        name = wire.name
+        transport = wire.transport
         indices = transport.localizedCaseInsensitiveContains("Bluetooth") ? [0xFF] : Array(1...6)
-
-        IOHIDDeviceRegisterInputReportCallback(device, buffer, 64, { ctx, _, _, _, _, report, length in
-            guard let ctx else { return }
-            let channel = Unmanaged<HIDPPChannel>.fromOpaque(ctx).takeUnretainedValue()
-            channel.handle(Array(UnsafeBufferPointer(start: report, count: length)))
-        }, Unmanaged.passUnretained(self).toOpaque())
+        wire.onReport = { [weak self] bytes in self?.handle(bytes) }
     }
 
-    deinit {
-        timeoutItem?.cancel()
-        buffer.deallocate()
+    deinit { timeoutItem?.cancel() }
+
+    /// The device is gone: stop listening and writing, and drop everything queued.
+    public func close() {
+        wire.close()
     }
 
     // MARK: Public operations
 
-    var isReceiver: Bool { indices != [0xFF] }
+    public var isReceiver: Bool { indices != [0xFF] }
 
-    func probeAll() {
+    public func probeAll() {
         if isReceiver { enableConnectionNotifications() }
         for idx in indices { probe(idx) }
     }
@@ -90,13 +88,13 @@ final class HIDPPChannel {
         send(HIDPP.readRegister(deviceIndex: 0xFF, register: HIDPP.registerNotifications)) { [weak self] reply in
             guard let self, let reply, !reply.isError,
                   let flags = HIDPP.withWirelessNotifications(reply.params) else {
-                Log.info("\(self?.name ?? "Receiver"): couldn't read notification flags")
+                self?.log("\(self?.name ?? "Receiver"): couldn't read notification flags")
                 return
             }
             if flags != Array(reply.params.prefix(3)) {
                 self.send(HIDPP.writeRegister(deviceIndex: 0xFF, register: HIDPP.registerNotifications, value: flags)) { reply in
                     let ok = reply.map { !$0.isError } ?? false
-                    Log.info("\(self.name): connection notifications \(ok ? "enabled" : "could not be enabled")")
+                    self.log("\(self.name): connection notifications \(ok ? "enabled" : "could not be enabled")")
                 }
             }
             self.send(HIDPP.writeRegister(deviceIndex: 0xFF, register: HIDPP.registerConnectionState,
@@ -104,13 +102,13 @@ final class HIDPPChannel {
         }
     }
 
-    func apply(_ mapping: Mapping) {
+    public func apply(_ mapping: Mapping) {
         self.mapping = mapping
         for idx in ready.keys { applyDiversion(idx) }
     }
 
     /// Forget what we think is applied and re-send everything (after wake or unlock, or on user request).
-    func reapply() {
+    public func reapply() {
         retry.reset()
         for idx in indices {
             if ready[idx] != nil {
@@ -124,7 +122,7 @@ final class HIDPPChannel {
 
     /// Hand every diverted button back to the mouse. Writes directly, bypassing the queue, because
     /// this runs during quit.
-    func undivertAll() {
+    public func undivertAll() {
         for (idx, st) in ready {
             for b in st.available where st.applied[b] == true {
                 write(HIDPP.setCidReporting(deviceIndex: idx, featureIndex: st.reprogIndex, cid: b.cid,
@@ -156,7 +154,7 @@ final class HIDPPChannel {
                 if !self.isReceiver { self.retryProbe(idx) }
                 if self.isReceiver {
                     let why = reply.map { $0.isError ? "offline or empty (error \($0.params.dropFirst().first ?? 0))" : "no reprogrammable buttons" } ?? "no reply"
-                    Log.info("\(self.name): slot \(idx): \(why)")
+                    self.log("\(self.name): slot \(idx): \(why)")
                 }
                 return
             }
@@ -188,7 +186,7 @@ final class HIDPPChannel {
                     st.available.insert(button)
                     if button == .thumb { st.rawXY = info.supportsRawXY }
                 } else {
-                    Log.info("\(self.name): \(button.title) (CID \(String(info.cid, radix: 16))) is not divertable")
+                    self.log("\(self.name): \(button.title) (CID \(String(info.cid, radix: 16))) is not divertable")
                 }
             }
             self.readCidInfo(idx, state: st, index: index + 1, count: count, stale: stale)
@@ -212,12 +210,12 @@ final class HIDPPChannel {
     private func retryProbe(_ idx: UInt8) {
         guard !retryPending else { return }
         guard let delay = retry.nextDelay() else {
-            Log.info("\(name): giving up until the next unlock, wake or reconnect")
+            self.log("\(name): giving up until the next unlock, wake or reconnect")
             return
         }
-        Log.info("\(name): setup failed, retrying in \(Int(delay)) s")
+        self.log("\(name): setup failed, retrying in \(Int(delay)) s")
         retryPending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+        after(delay) { [weak self] in
             guard let self else { return }
             self.retryPending = false
             if self.ready[idx] == nil { self.probe(idx) }
@@ -229,26 +227,26 @@ final class HIDPPChannel {
         retry.reset()
         ready[idx] = st
         let names = st.available.map(\.rawValue).sorted().joined(separator: ", ")
-        Log.info("\(st.name ?? name) [\(transport), index \(String(idx, radix: 16))]: reprog feature at \(st.reprogIndex), buttons: \(names)\(st.rawXY ? ", thumb rawXY" : "")")
+        self.log("\(st.name ?? name) [\(transport), index \(String(idx, radix: 16))]: reprog feature at \(st.reprogIndex), buttons: \(names)\(st.rawXY ? ", thumb rawXY" : "")")
         applyDiversion(idx)
         onChange?()
     }
 
     // MARK: Pairing (Unifying receivers)
 
-    func startPairing(seconds: UInt8 = 60) {
-        Log.info("\(name): pairing requested (\(seconds) s)")
+    public func startPairing(seconds: UInt8 = 60) {
+        self.log("\(name): pairing requested (\(seconds) s)")
         send(HIDPP.openPairingLock(seconds: seconds)) { [weak self] reply in
             guard let self else { return }
             if reply?.isError ?? true {
-                Log.info("\(self.name): receiver refused to open for pairing")
+                self.log("\(self.name): receiver refused to open for pairing")
                 self.onPairing?(.failed("This receiver can't be paired from Logicull (Logi Bolt receivers aren't supported yet)."))
             }
         }
     }
 
-    func cancelPairing() {
-        Log.info("\(name): pairing cancelled by user")
+    public func cancelPairing() {
+        self.log("\(name): pairing cancelled by user")
         guard pairingOpen else { return }
         send(HIDPP.closePairingLock()) { _ in }
     }
@@ -267,9 +265,9 @@ final class HIDPPChannel {
             send(request) { [weak self] reply in
                 guard let self else { return }
                 if let reply, !reply.isError {
-                    Log.info("\(self.name): \(b.rawValue) \(want ? "diverted" : "restored")")
+                    self.log("\(self.name): \(b.rawValue) \(want ? "diverted" : "restored")")
                 } else {
-                    Log.info("\(self.name): failed to \(want ? "divert" : "restore") \(b.rawValue)")
+                    self.log("\(self.name): failed to \(want ? "divert" : "restore") \(b.rawValue)")
                     self.ready[idx]?.applied[b] = nil
                 }
             }
@@ -288,7 +286,7 @@ final class HIDPPChannel {
 
         if let lock = msg.pairingLockStatus {
             pairingOpen = lock.open
-            Log.info("\(name): pairing \(lock.open ? "open" : "closed (code \(lock.error))")")
+            self.log("\(name): pairing \(lock.open ? "open" : "closed (code \(lock.error))")")
             onPairing?(lock.open ? .waiting : .closed(error: lock.error))
             return
         }
@@ -296,7 +294,7 @@ final class HIDPPChannel {
         if msg.isDeviceConnection {
             let linkUp = (msg.params.first ?? 0) & 0x40 == 0
             if linkUp && pairingOpen { onPairing?(.paired) }
-            Log.info("\(name): device \(msg.deviceIndex) \(linkUp ? "connected" : "disconnected")")
+            self.log("\(name): device \(msg.deviceIndex) \(linkUp ? "connected" : "disconnected")")
             reset(msg.deviceIndex)
             if linkUp { reprobeSoon(msg.deviceIndex) }
             return
@@ -319,14 +317,14 @@ final class HIDPPChannel {
             }
         } else if let wi = st.wirelessIndex, msg.featureIndex == wi {
             // Wireless status broadcast: the mouse reconnected and has forgotten our diversion.
-            Log.info("\(name): wireless status event on index \(String(msg.deviceIndex, radix: 16))")
+            self.log("\(name): wireless status event on index \(String(msg.deviceIndex, radix: 16))")
             reset(msg.deviceIndex)
             reprobeSoon(msg.deviceIndex)
         }
     }
 
     private func reprobeSoon(_ idx: UInt8) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.probe(idx) }
+        after(0.3) { [weak self] in self?.probe(idx) }
     }
 
     // MARK: Request queue
@@ -342,12 +340,12 @@ final class HIDPPChannel {
         inFlight = next
         guard write(next.bytes) else {
             // Defer so completions never run re-entrantly inside send().
-            DispatchQueue.main.async { [weak self] in self?.complete(nil) }
+            after(0) { [weak self] in self?.complete(nil) }
             return
         }
         let item = DispatchWorkItem { [weak self] in self?.complete(nil) }
         timeoutItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.timeout, execute: item)
+        schedule(Self.timeout, item)
     }
 
     private func complete(_ reply: HIDPPMessage?) {
@@ -360,22 +358,9 @@ final class HIDPPChannel {
     }
 
     @discardableResult
-    private func write(_ bytes: [UInt8]) -> Bool {
-        var result = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(bytes[0]), bytes, bytes.count)
-        if result == kIOReturnNotPermitted || result == kIOReturnNotOpen {
-            // Seen when a mouse connects while the screen is locked. Reopening succeeds but the write is
-            // still refused until unlock, which triggers reapply(). Kept in case the device was never opened.
-            let opened = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
-            Log.info("\(name): write refused (0x\(String(UInt32(bitPattern: result), radix: 16))), reopen returned 0x\(String(UInt32(bitPattern: opened), radix: 16))")
-            if opened == kIOReturnSuccess {
-                result = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(bytes[0]), bytes, bytes.count)
-            }
-        }
-        if result != kIOReturnSuccess {
-            Log.info("\(name): write failed (0x\(String(UInt32(bitPattern: result), radix: 16)))")
-            return false
-        }
-        return true
+    private func write(_ bytes: [UInt8]) -> Bool { wire.write(bytes) }
+
+    private func after(_ delay: TimeInterval, _ body: @escaping () -> Void) {
+        schedule(delay, DispatchWorkItem(block: body))
     }
 }
-
