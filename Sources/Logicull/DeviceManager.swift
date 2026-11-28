@@ -55,7 +55,8 @@ final class DeviceManager {
         IOHIDManagerRegisterDeviceRemovalCallback(manager, { ctx, _, _, device in
             Unmanaged<DeviceManager>.fromOpaque(ctx!).takeUnretainedValue().removed(device)
         }, ctx)
-        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        // Common modes, so buttons keep working while a menu, slider or open panel is tracking.
+        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
 
         let result = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
         if result != kIOReturnSuccess {

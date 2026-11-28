@@ -56,9 +56,9 @@ enum ActionRunner {
         case .showDesktop:
             missionControl(argument: "1")
         case .previousSpace:
-            postKey(Key.leftArrow, flags: [.maskControl], arrow: true)
+            postKey(Key.leftArrow, flags: [.maskControl])
         case .nextSpace:
-            postKey(Key.rightArrow, flags: [.maskControl], arrow: true)
+            postKey(Key.rightArrow, flags: [.maskControl])
         case .back:
             postKey(Key.leftBracket, flags: [.maskCommand])
         case .forward:
@@ -81,11 +81,9 @@ enum ActionRunner {
         do { try p.run() } catch { Log.info("Mission Control \(argument) failed: \(error)") }
     }
 
-    private static func postKey(_ key: UInt16, flags: CGEventFlags, arrow: Bool = false) {
+    private static func postKey(_ key: UInt16, flags: CGEventFlags) {
         let source = CGEventSource(stateID: .hidSystemState)
-        // Real arrow-key events carry the fn and numeric-pad flags; macOS's Space-switching hotkeys
-        // ignore synthetic arrows without them.
-        let f = arrow ? flags.union([.maskSecondaryFn, .maskNumericPad]) : flags
+        let f = CGEventFlags(rawValue: KeyCombo(keyCode: key, modifiers: flags.rawValue).eventFlags)
         for down in [true, false] {
             guard let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) else { continue }
             e.flags = f

@@ -61,7 +61,7 @@ struct PairingView: View {
                 Text("Waiting for the mouse… (up to 60 seconds)")
             }
         case .paired:
-            Label("Paired. Your button settings are applied.", systemImage: "checkmark.circle.fill")
+            Label("Paired. Your button settings will apply in a moment.", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle.fill")

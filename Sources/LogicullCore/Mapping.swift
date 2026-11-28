@@ -9,6 +9,21 @@ public struct KeyCombo: Codable, Equatable, Hashable {
         self.keyCode = keyCode
         self.modifiers = modifiers
     }
+
+    private static let fn: UInt64 = 0x800000, numericPad: UInt64 = 0x200000
+    private static let arrows: Set<UInt16> = [123, 124, 125, 126]
+    /// F1–F20, Help, Home, End, Page Up, Page Down, Forward Delete (Carbon kVK_* codes).
+    private static let fnKeys: Set<UInt16> = [
+        122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90,
+        114, 115, 119, 116, 121, 117,
+    ]
+
+    /// The flags a real key press carries. Arrows also set fn and numeric-pad, and function and
+    /// navigation keys set fn; macOS's own hotkeys ignore synthetic keys without them.
+    public var eventFlags: UInt64 {
+        if Self.arrows.contains(keyCode) { return modifiers | Self.fn | Self.numericPad }
+        return Self.fnKeys.contains(keyCode) ? modifiers | Self.fn : modifiers
+    }
 }
 
 /// What a button or gesture does.

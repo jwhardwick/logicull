@@ -3,7 +3,7 @@ import XCTest
 
 final class PairingTests: XCTestCase {
     func testHappyPath() {
-        var s = PairingState.idle
+        var s = PairingState.waiting   // set when the user clicks Start Pairing
         s = s.next(.waiting)
         XCTAssertEqual(s, .waiting)
         s = s.next(.paired)
@@ -32,5 +32,15 @@ final class PairingTests: XCTestCase {
 
     func testRefusedOpen() {
         XCTAssertEqual(PairingState.waiting.next(.failed("nope")), .failed("nope"))
+    }
+
+    func testLateEventsAfterCancelAreIgnored() {
+        XCTAssertEqual(PairingState.idle.next(.waiting), .idle)
+        XCTAssertEqual(PairingState.idle.next(.paired), .idle)
+        XCTAssertEqual(PairingState.idle.next(.failed("late")), .idle)
+    }
+
+    func testLateOpenAfterFailureStaysFailed() {
+        XCTAssertEqual(PairingState.failed("x").next(.waiting), .failed("x"))
     }
 }

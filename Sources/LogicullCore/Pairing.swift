@@ -1,9 +1,9 @@
 /// What the receiver reported during pairing.
 public enum PairingEvent: Equatable {
     case waiting                 // lock opened
-    case paired                  // a device connected while the lock was open
+    case paired                  // the receiver paired a device and closed the lock
     case closed(error: UInt8)    // lock closed; 0 = no error
-    case failed(String)          // the receiver refused to open
+    case failed(String)          // the receiver refused, went quiet or was unplugged
 }
 
 /// The pairing window's state.
@@ -12,16 +12,12 @@ public enum PairingState: Equatable {
     case failed(String)
 
     public func next(_ event: PairingEvent) -> PairingState {
+        guard self == .waiting else { return self }   // late news about a cancelled or finished attempt
         switch event {
-        case .waiting:
-            return self == .paired ? .paired : .waiting
-        case .paired:
-            return .paired
-        case .closed(let error):
-            guard self == .waiting else { return self }   // closing after success, or after Cancel
-            return error == 0 ? .idle : .failed(Self.message(for: error))
-        case .failed(let message):
-            return .failed(message)
+        case .waiting: return .waiting
+        case .paired: return .paired
+        case .closed(let error): return error == 0 ? .idle : .failed(Self.message(for: error))
+        case .failed(let message): return .failed(message)
         }
     }
 
