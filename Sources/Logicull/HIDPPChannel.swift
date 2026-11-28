@@ -1,0 +1,276 @@
+import Foundation
+import IOKit.hid
+import LogicullCore
+
+/// One HID++ interface: either a receiver (devices at index 1–6) or a mouse connected directly
+/// over Bluetooth (index 0xFF). Owns a one-at-a-time request queue and, per device index, the
+/// discovered feature indices, which buttons can be diverted, and what we last applied.
+final class HIDPPChannel {
+    let device: IOHIDDevice
+    let name: String
+    let transport: String
+
+    var onButton: ((MouseButton, _ pressed: Bool) -> Void)?
+    var onRawXY: ((Int, Int) -> Void)?
+    var onChange: (() -> Void)?
+
+    private(set) var mapping: Mapping
+
+    private struct IndexState {
+        var reprogIndex: UInt8 = 0
+        var wirelessIndex: UInt8?
+        var available: Set<MouseButton> = []
+        var rawXY = false
+        var applied: [MouseButton: Bool] = [:]
+        var tracker = ButtonStateTracker()
+    }
+
+    private let indices: [UInt8]
+    private var ready: [UInt8: IndexState] = [:]
+    private var probing: Set<UInt8> = []
+    private var generation: [UInt8: Int] = [:]   // bumps on reset so stale probe callbacks are dropped
+
+    private struct Pending {
+        let bytes: [UInt8]
+        let completion: (HIDPPMessage?) -> Void
+    }
+    private var queue: [Pending] = []
+    private var inFlight: Pending?
+    private var timeoutItem: DispatchWorkItem?
+    private static let timeout: TimeInterval = 0.5
+
+    private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
+
+    /// Buttons ready to use, across all device indices on this channel.
+    var readyButtons: Set<MouseButton> { ready.values.reduce(into: []) { $0.formUnion($1.available) } }
+
+    init(device: IOHIDDevice, mapping: Mapping) {
+        self.device = device
+        self.mapping = mapping
+        name = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String) ?? "Logitech device"
+        transport = (IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String) ?? "Unknown"
+        indices = transport.localizedCaseInsensitiveContains("Bluetooth") ? [0xFF] : Array(1...6)
+
+        IOHIDDeviceRegisterInputReportCallback(device, buffer, 64, { ctx, _, _, _, _, report, length in
+            guard let ctx else { return }
+            let channel = Unmanaged<HIDPPChannel>.fromOpaque(ctx).takeUnretainedValue()
+            channel.handle(Array(UnsafeBufferPointer(start: report, count: length)))
+        }, Unmanaged.passUnretained(self).toOpaque())
+    }
+
+    deinit {
+        timeoutItem?.cancel()
+        buffer.deallocate()
+    }
+
+    // MARK: Public operations
+
+    func probeAll() {
+        for idx in indices { probe(idx) }
+    }
+
+    func apply(_ mapping: Mapping) {
+        self.mapping = mapping
+        for idx in ready.keys { applyDiversion(idx) }
+    }
+
+    /// Forget what we think is applied and re-send everything (after wake, or on user request).
+    func reapply() {
+        for idx in indices {
+            if ready[idx] != nil {
+                ready[idx]!.applied = [:]
+                applyDiversion(idx)
+            } else {
+                probe(idx)
+            }
+        }
+    }
+
+    /// Hand every diverted button back to the mouse. Writes directly, bypassing the queue, because
+    /// this runs during quit.
+    func undivertAll() {
+        for (idx, st) in ready {
+            for b in st.available where st.applied[b] == true {
+                write(HIDPP.setCidReporting(deviceIndex: idx, featureIndex: st.reprogIndex, cid: b.cid,
+                                            flags: HIDPP.divertFlags(divert: false, rawXY: b == .thumb && st.rawXY)))
+            }
+        }
+    }
+
+    // MARK: Probe
+
+    private func reset(_ idx: UInt8) {
+        ready[idx] = nil
+        probing.remove(idx)
+        generation[idx, default: 0] += 1
+        onChange?()
+    }
+
+    private func probe(_ idx: UInt8) {
+        guard !probing.contains(idx) else { return }
+        probing.insert(idx)
+        let gen = generation[idx, default: 0]
+        let stale = { [weak self] in self?.generation[idx, default: 0] != gen }
+
+        send(HIDPP.getFeature(deviceIndex: idx, featureID: HIDPP.featureReprogV4)) { [weak self] reply in
+            guard let self, !stale() else { return }
+            guard let reply, !reply.isError, let fi = reply.params.first, fi != 0 else {
+                self.probing.remove(idx)
+                return
+            }
+            var st = IndexState()
+            st.reprogIndex = fi
+            self.send(HIDPP.getControlCount(deviceIndex: idx, featureIndex: fi)) { reply in
+                guard !stale() else { return }
+                guard let reply, !reply.isError, let count = reply.params.first else {
+                    self.probing.remove(idx)
+                    return
+                }
+                self.readCidInfo(idx, state: st, index: 0, count: count, stale: stale)
+            }
+        }
+    }
+
+    private func readCidInfo(_ idx: UInt8, state: IndexState, index: UInt8, count: UInt8, stale: @escaping () -> Bool) {
+        guard index < count else {
+            finishProbe(idx, state: state, stale: stale)
+            return
+        }
+        send(HIDPP.getCidInfo(deviceIndex: idx, featureIndex: state.reprogIndex, index: index)) { [weak self] reply in
+            guard let self, !stale() else { return }
+            var st = state
+            if let reply, !reply.isError, let info = CidInfo(params: reply.params),
+               let button = MouseButton(cid: info.cid) {
+                if info.isDivertable {
+                    st.available.insert(button)
+                    if button == .thumb { st.rawXY = info.supportsRawXY }
+                } else {
+                    Log.info("\(self.name): \(button.title) (CID \(String(info.cid, radix: 16))) is not divertable")
+                }
+            }
+            self.readCidInfo(idx, state: st, index: index + 1, count: count, stale: stale)
+        }
+    }
+
+    private func finishProbe(_ idx: UInt8, state: IndexState, stale: @escaping () -> Bool) {
+        send(HIDPP.getFeature(deviceIndex: idx, featureID: HIDPP.featureWirelessStatus)) { [weak self] reply in
+            guard let self, !stale() else { return }
+            var st = state
+            if let reply, !reply.isError, let fi = reply.params.first, fi != 0 { st.wirelessIndex = fi }
+            self.probing.remove(idx)
+            self.ready[idx] = st
+            let names = st.available.map(\.rawValue).sorted().joined(separator: ", ")
+            Log.info("\(self.name) [\(self.transport), index \(String(idx, radix: 16))]: reprog feature at \(st.reprogIndex), buttons: \(names)\(st.rawXY ? ", thumb rawXY" : "")")
+            self.applyDiversion(idx)
+            self.onChange?()
+        }
+    }
+
+    // MARK: Diversion
+
+    private func applyDiversion(_ idx: UInt8) {
+        guard let st = ready[idx] else { return }
+        for b in MouseButton.allCases where st.available.contains(b) {
+            let want = mapping.needsDivert(b)
+            guard st.applied[b] != want else { continue }
+            let rawXY = b == .thumb && st.rawXY
+            let request = HIDPP.setCidReporting(deviceIndex: idx, featureIndex: st.reprogIndex, cid: b.cid,
+                                                flags: HIDPP.divertFlags(divert: want, rawXY: rawXY))
+            ready[idx]?.applied[b] = want   // optimistic, so a second apply() doesn't queue duplicates
+            send(request) { [weak self] reply in
+                guard let self else { return }
+                if let reply, !reply.isError {
+                    Log.info("\(self.name): \(b.rawValue) \(want ? "diverted" : "restored")")
+                } else {
+                    Log.info("\(self.name): failed to \(want ? "divert" : "restore") \(b.rawValue)")
+                    self.ready[idx]?.applied[b] = nil
+                }
+            }
+        }
+    }
+
+    // MARK: Input
+
+    private func handle(_ bytes: [UInt8]) {
+        guard let msg = HIDPPMessage(bytes: bytes) else { return }   // ordinary mouse reports land here too
+
+        if let pending = inFlight, msg.isReply(to: pending.bytes) {
+            complete(msg)
+            return
+        }
+
+        if msg.isDeviceConnection {
+            let linkUp = (msg.params.first ?? 0) & 0x40 == 0
+            Log.info("\(name): device \(msg.deviceIndex) \(linkUp ? "connected" : "disconnected")")
+            reset(msg.deviceIndex)
+            if linkUp { reprobeSoon(msg.deviceIndex) }
+            return
+        }
+
+        guard msg.softwareID == 0, let st = ready[msg.deviceIndex] else { return }
+
+        if msg.featureIndex == st.reprogIndex {
+            switch msg.function {
+            case 0:
+                let held = HIDPP.parseDivertedButtons(msg.params)
+                guard let edges = ready[msg.deviceIndex]?.tracker.update(held: held) else { return }
+                for cid in edges.released { if let b = MouseButton(cid: cid) { onButton?(b, false) } }
+                for cid in edges.pressed { if let b = MouseButton(cid: cid) { onButton?(b, true) } }
+            case 1:
+                let (dx, dy) = HIDPP.parseRawXY(msg.params)
+                onRawXY?(dx, dy)
+            default:
+                break
+            }
+        } else if let wi = st.wirelessIndex, msg.featureIndex == wi {
+            // Wireless status broadcast: the mouse reconnected and has forgotten our diversion.
+            Log.info("\(name): wireless status event on index \(String(msg.deviceIndex, radix: 16))")
+            reset(msg.deviceIndex)
+            reprobeSoon(msg.deviceIndex)
+        }
+    }
+
+    private func reprobeSoon(_ idx: UInt8) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.probe(idx) }
+    }
+
+    // MARK: Request queue
+
+    private func send(_ bytes: [UInt8], completion: @escaping (HIDPPMessage?) -> Void) {
+        queue.append(Pending(bytes: bytes, completion: completion))
+        pump()
+    }
+
+    private func pump() {
+        guard inFlight == nil, !queue.isEmpty else { return }
+        let next = queue.removeFirst()
+        inFlight = next
+        guard write(next.bytes) else {
+            // Defer so completions never run re-entrantly inside send().
+            DispatchQueue.main.async { [weak self] in self?.complete(nil) }
+            return
+        }
+        let item = DispatchWorkItem { [weak self] in self?.complete(nil) }
+        timeoutItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.timeout, execute: item)
+    }
+
+    private func complete(_ reply: HIDPPMessage?) {
+        guard let pending = inFlight else { return }
+        timeoutItem?.cancel()
+        timeoutItem = nil
+        inFlight = nil
+        pending.completion(reply)
+        pump()
+    }
+
+    @discardableResult
+    private func write(_ bytes: [UInt8]) -> Bool {
+        let result = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(bytes[0]), bytes, bytes.count)
+        if result != kIOReturnSuccess {
+            Log.info("\(name): write failed (0x\(String(UInt32(bitPattern: result), radix: 16)))")
+            return false
+        }
+        return true
+    }
+}
