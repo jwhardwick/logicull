@@ -53,6 +53,9 @@ cd logicull
 
 Run the tests with `swift test`.
 
+`./release.sh` builds a signed and notarized universal zip. It needs a paid Apple Developer account; see the
+comments at the top of the script.
+
 ### Permissions
 
 On first launch macOS asks for two permissions (System Settings → Privacy & Security):
