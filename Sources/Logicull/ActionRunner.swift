@@ -18,8 +18,6 @@ enum PrivacyPane {
 /// Carries out an `Action`.
 enum ActionRunner {
     private static let missionControlApp = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
-    private static let missionControlBinary =
-        URL(fileURLWithPath: "/System/Applications/Mission Control.app/Contents/MacOS/Mission Control")
 
     // Virtual key codes (Carbon kVK_*).
     private enum Key {
@@ -49,12 +47,11 @@ enum ActionRunner {
         case .native, .nothing:
             break
         case .missionControl:
-            NSWorkspace.shared.openApplication(at: missionControlApp, configuration: .init())
-        case .appExpose:
-            // Mission Control's binary takes "2" for App Exposé and "1" for Show Desktop.
-            missionControl(argument: "2")
+            openMissionControl(mode: "0")
         case .showDesktop:
-            missionControl(argument: "1")
+            openMissionControl(mode: "1")
+        case .appExpose:
+            openMissionControl(mode: "2")
         case .previousSpace:
             postKey(Key.leftArrow, flags: [.maskControl])
         case .nextSpace:
@@ -74,11 +71,16 @@ enum ActionRunner {
         }
     }
 
-    private static func missionControl(argument: String) {
-        let p = Process()
-        p.executableURL = missionControlBinary
-        p.arguments = [argument]
-        do { try p.run() } catch { Log.info("Mission Control \(argument) failed: \(error)") }
+    /// Mission Control.app takes "0" for Mission Control, "1" for Show Desktop and "2" for App Exposé.
+    /// It has to be opened through Launch Services: macOS kills it (launch constraint violation) when its
+    /// binary is started as a child process.
+    private static func openMissionControl(mode: String) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.arguments = [mode]
+        configuration.activates = false   // App Exposé shows the frontmost app's windows
+        NSWorkspace.shared.openApplication(at: missionControlApp, configuration: configuration) { _, error in
+            if let error { Log.info("Mission Control \(mode) failed: \(error.localizedDescription)") }
+        }
     }
 
     private static func postKey(_ key: UInt16, flags: CGEventFlags) {
