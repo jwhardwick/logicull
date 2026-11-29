@@ -3,6 +3,7 @@ import XCTest
 
 final class ChannelTests: XCTestCase {
     private let clock = VirtualClock()
+    private let master3Buttons: Set<MouseButton> = [.thumb, .back, .forward, .middle, .wheelMode]
     private var events: [PairingEvent] = []
 
     private func channel(_ wire: FakeHIDPP) -> HIDPPChannel {
@@ -21,7 +22,7 @@ final class ChannelTests: XCTestCase {
     func testHappyPathFindsAllButtonsAndDivertsThumb() {
         let wire = FakeHIDPP(bluetooth: clock), c = channel(wire)
         c.probeAll(); clock.advance(1)
-        XCTAssertEqual(c.readyButtons, Set(MouseButton.allCases))
+        XCTAssertEqual(c.readyButtons, master3Buttons)
         XCTAssertTrue(wire.written.contains { wire.isReporting($0, cid: 0xC3) && $0[6] == 0x33 })
     }
 
@@ -29,7 +30,7 @@ final class ChannelTests: XCTestCase {
         let wire = FakeHIDPP(bluetooth: clock), c = channel(wire)
         wire.loseReply = once { wire.isCidInfo($0, 0) }   // the thumb
         c.probeAll(); clock.advance(10)
-        XCTAssertEqual(c.readyButtons, Set(MouseButton.allCases))
+        XCTAssertEqual(c.readyButtons, master3Buttons)
     }
 
     func testWritesFailingMidProbeDoNotLeaveAPartialMouse() {
@@ -54,7 +55,7 @@ final class ChannelTests: XCTestCase {
         c.probeAll(); clock.advance(1)
         wire.written = []
         c.reapply()
-        XCTAssertEqual(c.readyButtons, Set(MouseButton.allCases))
+        XCTAssertEqual(c.readyButtons, master3Buttons)
         clock.advance(1)
         XCTAssertTrue(wire.written.contains { wire.isFeature($0, 0x1B, 0x04) })
         XCTAssertTrue(wire.written.contains { wire.isReporting($0, cid: 0xC3) && $0[6] == 0x33 })
@@ -67,7 +68,60 @@ final class ChannelTests: XCTestCase {
         XCTAssertEqual(c.readyButtons, [])
         wire.refuse = { _ in false }
         c.reapply(); clock.advance(1)
-        XCTAssertEqual(c.readyButtons, Set(MouseButton.allCases))
+        XCTAssertEqual(c.readyButtons, master3Buttons)
+    }
+
+    // MARK: Other models
+
+    private func event(_ function: UInt8, _ params: [UInt8]) -> [UInt8] {
+        let e = [0x11, 0xFF, 8, function << 4] + params
+        return e + [UInt8](repeating: 0, count: 20 - e.count)
+    }
+
+    func testMaster3ThumbReportsMovement() {
+        let wire = FakeHIDPP(bluetooth: clock), c = channel(wire)
+        var presses: [Bool] = []
+        c.onButton = { _, _, reportsMovement in presses.append(reportsMovement) }
+        c.probeAll(); clock.advance(1)
+        wire.onReport?(event(0, [0x00, 0xC3]))
+        XCTAssertEqual(presses, [true])
+    }
+
+    func testFirstMasterDivertsThumbWithoutRawXYAndSaysSo() {
+        let wire = FakeHIDPP(bluetooth: clock), c = channel(wire)
+        wire.controls = FakeHIDPP.master1
+        var presses: [Bool] = []
+        c.onButton = { _, _, reportsMovement in presses.append(reportsMovement) }
+        c.probeAll(); clock.advance(1)
+        XCTAssertEqual(c.readyButtons, master3Buttons)
+        XCTAssertTrue(wire.written.contains { wire.isReporting($0, cid: 0xC3) && $0[6] == 0x03 })
+        wire.onReport?(event(0, [0x00, 0xC3]))
+        XCTAssertEqual(presses, [false])
+    }
+
+    func testMaster4HapticPanelIsFoundAndRemappable() {
+        let wire = FakeHIDPP(bluetooth: clock), c = channel(wire)
+        wire.controls = FakeHIDPP.master4
+        var pressed: [MouseButton] = []
+        c.onButton = { button, down, _ in if down { pressed.append(button) } }
+        c.probeAll(); clock.advance(1)
+        XCTAssertEqual(c.readyButtons, master3Buttons.union([.hapticPanel]))
+        XCTAssertTrue(wire.written.contains { $0[2] == 8 && $0[3] >> 4 == 3 && $0[4] == 0x01 && $0[5] == 0xA0 && $0[6] == 0x02 })
+
+        var m = Mapping.defaults
+        m.buttons[.hapticPanel] = .showDesktop
+        wire.written = []
+        c.apply(m); clock.advance(1)
+        XCTAssertTrue(wire.written.contains { $0[2] == 8 && $0[3] >> 4 == 3 && $0[4] == 0x01 && $0[5] == 0xA0 && $0[6] == 0x03 })
+        wire.onReport?(event(0, [0x01, 0xA0]))
+        XCTAssertEqual(pressed, [.hapticPanel])
+    }
+
+    func testBoltReceiverMouseName() {
+        let wire = FakeHIDPP(receiver: clock, online: [2]), c = channel(wire)
+        wire.isBolt = true
+        c.probeAll(); clock.advance(2)
+        XCTAssertEqual(c.displayName, "MX 4")
     }
 
     // MARK: Diversion
@@ -107,7 +161,7 @@ final class ChannelTests: XCTestCase {
         let wire = FakeHIDPP(receiver: clock, online: [1]), c = channel(wire)
         wire.loseReply = once { wire.isFeature($0, 0x1B, 0x04) && $0[1] == 1 }
         c.probeAll(); clock.advance(10)
-        XCTAssertEqual(c.readyButtons, Set(MouseButton.allCases))
+        XCTAssertEqual(c.readyButtons, master3Buttons)
     }
 
     func testEverySlotGetsItsOwnRetry() {
@@ -115,7 +169,7 @@ final class ChannelTests: XCTestCase {
         var lost = Set<UInt8>()
         wire.loseReply = { wire.isFeature($0, 0x1B, 0x04) && lost.insert($0[1]).inserted }
         c.probeAll(); clock.advance(30)
-        XCTAssertEqual(c.readyButtons, Set(MouseButton.allCases))
+        XCTAssertEqual(c.readyButtons, master3Buttons)
     }
 
     func testMouseNotReadyRightAfterLinkUpIsRetried() {
@@ -124,7 +178,7 @@ final class ChannelTests: XCTestCase {
         wire.onReport?(linkUp(1)); clock.advance(0.5)   // probed, but still answers "offline"
         wire.online = [1]
         clock.advance(10)
-        XCTAssertEqual(c.readyButtons, Set(MouseButton.allCases))
+        XCTAssertEqual(c.readyButtons, master3Buttons)
     }
 
     func testReapplyTurnsNotificationsBackOn() {

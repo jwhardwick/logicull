@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let store = MappingStore()
     private let statusModel = StatusModel()
     private var gesture = GestureRecognizer()
+    private let cursor = CursorTracker()
 
     private var statusItem: NSStatusItem!
     private let statusLine = NSMenuItem(title: "Looking for MX Master…", action: nil, keyEquivalent: "")
@@ -26,7 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.gesture.threshold = mapping.gestureThreshold
             self?.devices.apply(mapping)
         }
-        devices.onButton = { [weak self] button, pressed in self?.button(button, pressed) }
+        devices.onButton = { [weak self] button, pressed, reportsMovement in
+            self?.button(button, pressed, reportsMovement)
+        }
+        cursor.onMove = { [weak self] dx, dy in self?.moved(dx, dy) }
         devices.onRawXY = { [weak self] dx, dy in self?.moved(dx, dy) }
         devices.onStatusChange = { [weak self] in self?.refreshStatus() }
         devices.onPairing = { [weak self] event in self?.pairing.handle(event) }
@@ -59,12 +63,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Events
 
-    private func button(_ button: MouseButton, _ pressed: Bool) {
+    private func button(_ button: MouseButton, _ pressed: Bool, _ reportsMovement: Bool) {
         if button == .thumb {
             if pressed {
                 gesture.press()
-            } else if let g = gesture.release() {
-                perform(g)
+                if !reportsMovement { cursor.start() }
+            } else {
+                cursor.stop()
+                if let g = gesture.release() { perform(g) }
             }
         } else if pressed {
             perform(store.mapping.action(for: button), label: button.title)
@@ -91,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusModel.accessibilityGranted = ActionRunner.accessibilityGranted
 
         let s = devices.status
+        if !s.readyButtons.contains(.thumb) { cursor.stop() }   // disconnected mid-hold
         if !s.inputMonitoringGranted {
             statusLine.title = "Needs Input Monitoring permission"
         } else if let name = s.name {

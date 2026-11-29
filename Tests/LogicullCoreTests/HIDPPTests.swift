@@ -135,6 +135,15 @@ final class HIDPPTests: XCTestCase {
         XCTAssertNil(HIDPP.parsePairedName([0x40, 0x20, 0x41]))   // length longer than data
     }
 
+    func testBoltPairedDeviceName() {
+        XCTAssertEqual(HIDPP.readBoltPairedName(deviceIndex: 2), [0x10, 0xFF, 0x83, 0xB5, 0x62, 0x01, 0x00])
+        XCTAssertEqual(HIDPP.parseBoltPairedName([0x62, 0x01, 0x0B] + Array("MX Master 4".utf8) + [0, 0]), "MX Master 4")
+        // Longer than fits in one reply: keep the part that arrived.
+        XCTAssertEqual(HIDPP.parseBoltPairedName([0x62, 0x01, 0x14] + Array("MX Master 4 f".utf8)), "MX Master 4 f")
+        XCTAssertNil(HIDPP.parseBoltPairedName([0x62, 0x01, 0x00]))
+        XCTAssertNil(HIDPP.parseBoltPairedName([0x62, 0x01]))
+    }
+
     func testCidInfo() {
         let info = CidInfo(params: [0x00, 0xC3, 0x00, 0xC3, 0x30, 0, 0, 0, 0x01])!
         XCTAssertEqual(info.cid, 0x00C3)

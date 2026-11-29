@@ -101,6 +101,18 @@ public enum HIDPP {
         return String(decoding: params[2..<(2 + length)], as: UTF8.self)
     }
 
+    /// Bolt receivers keep the name in sub-register 0x60 + slot.
+    public static func readBoltPairedName(deviceIndex: UInt8) -> [UInt8] {
+        [reportShort, 0xFF, 0x83, 0xB5, 0x60 &+ deviceIndex, 0x01, 0]
+    }
+
+    /// Reply params: [sub-register, part number, length, name bytes…]. Only the first part is read.
+    public static func parseBoltPairedName(_ params: [UInt8]) -> String? {
+        guard params.count >= 3 else { return nil }
+        let name = params[3...].prefix(Int(params[2]))
+        return name.isEmpty ? nil : String(decoding: name, as: UTF8.self)
+    }
+
     /// setCidReporting flags: bit0 divert, bit1 divert-valid, bit4 rawXY, bit5 rawXY-valid.
     /// Persist bits (2, 3) are never set, so the mouse reverts on its own after a power cycle.
     public static func divertFlags(divert: Bool, rawXY: Bool) -> UInt8 {

@@ -10,7 +10,9 @@ public final class HIDPPChannel {
     public let name: String
     public let transport: String
 
-    public var onButton: ((MouseButton, _ pressed: Bool) -> Void)?
+    /// `reportsMovement` is false when the mouse can't report movement while the thumb button is held
+    /// (the first MX Master). The cursor then moves as usual.
+    public var onButton: ((MouseButton, _ pressed: Bool, _ reportsMovement: Bool) -> Void)?
     public var onRawXY: ((Int, Int) -> Void)?
     public var onChange: (() -> Void)?
     public var onPairing: ((PairingEvent) -> Void)?
@@ -228,7 +230,12 @@ public final class HIDPPChannel {
             self.send(HIDPP.readPairedName(deviceIndex: idx)) { reply in
                 guard !stale() else { return }
                 if let reply, !reply.isError { st.name = HIDPP.parsePairedName(reply.params) }
-                self.markReady(idx, st)
+                guard st.name == nil else { return self.markReady(idx, st) }
+                self.send(HIDPP.readBoltPairedName(deviceIndex: idx)) { reply in
+                    guard !stale() else { return }
+                    if let reply, !reply.isError { st.name = HIDPP.parseBoltPairedName(reply.params) }
+                    self.markReady(idx, st)
+                }
             }
         }
     }
@@ -383,8 +390,8 @@ public final class HIDPPChannel {
             case 0:
                 let held = HIDPP.parseDivertedButtons(msg.params)
                 guard let edges = ready[msg.deviceIndex]?.tracker.update(held: held) else { return }
-                for cid in edges.released { if let b = MouseButton(cid: cid) { onButton?(b, false) } }
-                for cid in edges.pressed { if let b = MouseButton(cid: cid) { onButton?(b, true) } }
+                for cid in edges.released { if let b = MouseButton(cid: cid) { onButton?(b, false, st.rawXY) } }
+                for cid in edges.pressed { if let b = MouseButton(cid: cid) { onButton?(b, true, st.rawXY) } }
             case 1:
                 let (dx, dy) = HIDPP.parseRawXY(msg.params)
                 onRawXY?(dx, dy)

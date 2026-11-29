@@ -90,7 +90,7 @@ public struct Mapping: Equatable {
     public static let defaults = Mapping(
         thumb: [.click: .missionControl, .up: .missionControl, .down: .appExpose,
                 .left: .previousSpace, .right: .nextSpace],
-        buttons: [.back: .native, .forward: .native, .middle: .native, .wheelMode: .native],
+        buttons: [.back: .native, .forward: .native, .middle: .native, .wheelMode: .native, .hapticPanel: .native],
         gestureThreshold: 60)
 
     public init(thumb: [ThumbGesture: Action], buttons: [MouseButton: Action], gestureThreshold: Int) {

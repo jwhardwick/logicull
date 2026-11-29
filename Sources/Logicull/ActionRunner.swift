@@ -21,7 +21,7 @@ enum ActionRunner {
 
     // Virtual key codes (Carbon kVK_*).
     private enum Key {
-        static let leftArrow: UInt16 = 123, rightArrow: UInt16 = 124, downArrow: UInt16 = 125
+        static let leftArrow: UInt16 = 123, rightArrow: UInt16 = 124, downArrow: UInt16 = 125, upArrow: UInt16 = 126
         static let leftBracket: UInt16 = 33, rightBracket: UInt16 = 30
         static let f11: UInt16 = 103
     }
@@ -47,11 +47,11 @@ enum ActionRunner {
         case .native, .nothing:
             break
         case .missionControl:
-            openMissionControl(mode: "0")
+            openMissionControl(mode: "0", fallback: Key.upArrow, flags: [.maskControl])
         case .showDesktop:
-            openMissionControl(mode: "1")
+            openMissionControl(mode: "1", fallback: Key.f11)
         case .appExpose:
-            openMissionControl(mode: "2")
+            openMissionControl(mode: "2", fallback: Key.downArrow, flags: [.maskControl])
         case .previousSpace:
             postKey(Key.leftArrow, flags: [.maskControl])
         case .nextSpace:
@@ -74,12 +74,15 @@ enum ActionRunner {
     /// Mission Control.app takes "0" for Mission Control, "1" for Show Desktop and "2" for App Exposé.
     /// It has to be opened through Launch Services: macOS kills it (launch constraint violation) when its
     /// binary is started as a child process.
-    private static func openMissionControl(mode: String) {
+    /// If a version of macOS won't open it, press the default keyboard shortcut instead.
+    private static func openMissionControl(mode: String, fallback key: UInt16, flags: CGEventFlags = []) {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.arguments = [mode]
         configuration.activates = false   // App Exposé shows the frontmost app's windows
         NSWorkspace.shared.openApplication(at: missionControlApp, configuration: configuration) { _, error in
-            if let error { Log.info("Mission Control \(mode) failed: \(error.localizedDescription)") }
+            guard let error else { return }
+            Log.info("Mission Control \(mode) failed (\(error.localizedDescription)), pressing its shortcut instead")
+            DispatchQueue.main.async { postKey(key, flags: flags) }
         }
     }
 

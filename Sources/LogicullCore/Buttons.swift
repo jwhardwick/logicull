@@ -1,6 +1,6 @@
-/// The MX Master 3 controls Logicull can remap, keyed by their HID++ control ID (CID).
+/// The MX Master controls Logicull can remap, keyed by their HID++ control ID (CID).
 public enum MouseButton: String, CaseIterable, Codable {
-    case thumb, back, forward, middle, wheelMode
+    case thumb, back, forward, middle, wheelMode, hapticPanel
 
     public var cid: UInt16 {
         switch self {
@@ -9,6 +9,7 @@ public enum MouseButton: String, CaseIterable, Codable {
         case .forward: return 0x0056
         case .middle: return 0x0052
         case .wheelMode: return 0x00C4
+        case .hapticPanel: return 0x01A0   // MX Master 4
         }
     }
 
@@ -24,6 +25,7 @@ public enum MouseButton: String, CaseIterable, Codable {
         case .forward: return "Forward"
         case .middle: return "Middle click"
         case .wheelMode: return "Wheel mode button"
+        case .hapticPanel: return "Haptic Sense Panel"
         }
     }
 }

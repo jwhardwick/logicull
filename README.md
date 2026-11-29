@@ -1,7 +1,7 @@
 # Logicull
 
 A tiny, open-source replacement for Logi Options+ on macOS. It handles the part of Options+ most
-people actually use: making the **MX Master 3's thumb button** (and the other buttons) do what you
+people actually use: making the **MX Master's thumb button** (and the other buttons) do what you
 want.
 
 - **Thumb button:** a click action plus four **hold-and-swipe** gestures (up / down / left / right),
@@ -16,10 +16,23 @@ down = App Exposé, left/right = previous/next Space.
 
 ## Supported hardware
 
-- **Tested:** MX Master 3 over Bluetooth and through a Unifying receiver (including pairing, see below).
-- **Untested:** Logi Bolt receivers. Pairing with one isn't supported.
-- **Untested:** other HID++ 2.0 Logitech mice. Any mouse with the same control IDs (see below)
-  will probably just work.
+Only the MX Master 3 has been tested on real hardware. The other models are supported from the button
+tables in [Solaar's device dumps](https://github.com/pwr-Solaar/Solaar/tree/master/docs/devices). If
+you have one, please open an issue saying whether it works.
+
+| Mouse | Status |
+|---|---|
+| MX Master 3 | Tested over Bluetooth and a Unifying receiver |
+| MX Master 2S, 3 for Business, 3S | Untested. Same buttons as the MX Master 3 |
+| MX Master 4 | Untested. The gesture button is the thumb button here, and the Haptic Sense Panel can be remapped too (no haptic feedback, and no swipes on the panel) |
+| MX Master (2015) | Untested. The first version can't report movement while the button is held, so the cursor moves during a swipe |
+
+Bluetooth should work for all of them. **Unifying** receivers can be paired from Logicull (see below).
+**Logi Bolt** receivers are untested and can't be paired from Logicull: pair with another tool first.
+
+### macOS versions
+
+macOS 13 or later, Apple Silicon or Intel. It has only been used on macOS 15.
 
 ## Pairing with a Unifying receiver
 
@@ -33,7 +46,7 @@ down = App Exposé, left/right = previous/next Space.
 You need macOS 13 or later and Xcode or the Command Line Tools (Swift 5.9+).
 
 ```sh
-git clone https://github.com/<you>/logicull.git
+git clone https://github.com/jwhardwick/logicull.git
 cd logicull
 ./build.sh            # builds, signs, installs to ~/Applications/Logicull.app and launches
 ```
@@ -89,6 +102,7 @@ so if Logicull crashes, turning the mouse off and on restores normal behaviour.
 | Forward | `0x0056` |
 | Middle | `0x0052` |
 | Wheel mode (behind the scroll wheel) | `0x00C4` |
+| Haptic Sense Panel (MX Master 4) | `0x01A0` |
 
 To support another mouse, check its control IDs (Solaar's `solaar show` lists them) and add them to
 `MouseButton` in `Sources/LogicullCore/Buttons.swift`.
@@ -100,6 +114,8 @@ To support another mouse, check its control IDs (Solaar's `solaar show` lists th
 - **Mission Control works but shortcuts and Spaces don't:** grant Accessibility.
 - **Stopped working after the mouse slept:** choose **Re-apply** or turn the mouse off and on.
   Please open an issue if this happens.
+- **Spaces don't respond:** the Space actions press ⌃← and ⌃→, so those need to be on in
+  System Settings → Keyboard → Keyboard Shortcuts → Mission Control.
 - **Logs:** quit Logicull, then run `open --stderr /tmp/logicull.log ~/Applications/Logicull.app`
   and read `/tmp/logicull.log`. Launching the binary directly from a terminal makes macOS check the
   terminal's permissions instead of Logicull's.

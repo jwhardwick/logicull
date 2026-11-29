@@ -8,7 +8,12 @@ struct SettingsView: View {
     @ObservedObject var status: StatusModel
 
     private static let swipes: [ThumbGesture] = [.up, .down, .left, .right]
-    private static let others: [MouseButton] = [.back, .forward, .middle, .wheelMode]
+    /// The Haptic Sense Panel is only on the MX Master 4, so hide it unless it's there or already set up.
+    private var others: [MouseButton] {
+        let hasPanel = status.device.readyButtons.contains(.hapticPanel)
+            || store.mapping.action(for: .hapticPanel) != .native
+        return [.back, .forward, .middle, .wheelMode] + (hasPanel ? [.hapticPanel] : [])
+    }
 
     var body: some View {
         Form {
@@ -28,7 +33,7 @@ struct SettingsView: View {
             }
 
             Section("Other buttons") {
-                ForEach(Self.others, id: \.self) { b in
+                ForEach(others, id: \.self) { b in
                     LabeledContent(b.title) {
                         ActionPicker(action: buttonBinding(b), allowNative: true)
                     }

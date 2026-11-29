@@ -20,7 +20,7 @@ struct DeviceStatus: Equatable {
 /// Finds Logitech HID++ interfaces, keeps one `HIDPPChannel` per interface, and forwards button
 /// and movement events.
 final class DeviceManager {
-    var onButton: ((MouseButton, _ pressed: Bool) -> Void)?
+    var onButton: ((MouseButton, _ pressed: Bool, _ reportsMovement: Bool) -> Void)?
     var onRawXY: ((Int, Int) -> Void)?
     var onStatusChange: (() -> Void)?
     var onPairing: ((PairingEvent) -> Void)?
@@ -125,7 +125,9 @@ final class DeviceManager {
             wire: IOHIDTransport(device: device), mapping: mapping,
             schedule: { delay, item in DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item) },
             log: Log.info)
-        channel.onButton = { [weak self] button, pressed in self?.button(button, pressed) }
+        channel.onButton = { [weak self] button, pressed, reportsMovement in
+            self?.button(button, pressed, reportsMovement)
+        }
         channel.onRawXY = { [weak self] dx, dy in self?.onRawXY?(dx, dy) }
         channel.onChange = { [weak self] in self?.refreshStatus() }
         channel.onPairing = { [weak self] event in self?.onPairing?(event) }
@@ -144,12 +146,12 @@ final class DeviceManager {
 
     /// Drops a press that arrives within 150 ms of the previous one for the same button, which
     /// happens when one mouse is reachable through two interfaces.
-    private func button(_ button: MouseButton, _ pressed: Bool) {
+    private func button(_ button: MouseButton, _ pressed: Bool, _ reportsMovement: Bool) {
         if pressed {
             let now = Date()
             if let last = lastPress[button], now.timeIntervalSince(last) < Self.debounce { return }
             lastPress[button] = now
         }
-        onButton?(button, pressed)
+        onButton?(button, pressed, reportsMovement)
     }
 }
