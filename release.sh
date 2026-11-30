@@ -41,9 +41,10 @@ OUT="build/release"
 APP="$OUT/Logicull.app"
 ZIP="build/Logicull-$VERSION.zip"
 rm -rf "$OUT" "$ZIP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BINARY" "$APP/Contents/MacOS/"
 cp Info.plist "$APP/Contents/"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --strict "$APP"
 lipo "$APP/Contents/MacOS/Logicull" -verify_arch arm64 x86_64
@@ -63,4 +64,5 @@ fi
 xcrun stapler staple "$APP"
 spctl --assess --type execute --verbose "$APP"
 ditto -c -k --keepParent "$APP" "$ZIP"
+rm -rf "$OUT"   # only the zip is needed, and macOS could open a second copy of the app
 shasum -a 256 "$ZIP"

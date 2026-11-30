@@ -70,12 +70,17 @@ On first launch macOS asks for two permissions (System Settings → Privacy & Se
 macOS ties these permissions to the app's code signature. `build.sh` signs with, in order:
 
 1. `$SIGN_IDENTITY`, if set (e.g. `SIGN_IDENTITY="Apple Development: Jane Doe (ABCDE12345)" ./build.sh`)
-2. the first **Apple Development** certificate in your keychain (any free Apple ID gets one through
+2. the first **Developer ID Application** certificate in your keychain
+3. the first **Apple Development** certificate in your keychain (any free Apple ID gets one through
    Xcode → Settings → Accounts)
-3. an ad-hoc signature, as a last resort
+4. an ad-hoc signature, as a last resort
 
 With an ad-hoc signature the signature changes on every build, so macOS forgets the Accessibility
 permission each time you rebuild. You'll have to remove Logicull from the list and add it again.
+
+The same happens whenever the certificate changes, for example when you switch from your own build to a
+downloaded release. System Settings still shows Logicull as on, but macOS ignores it: turn both
+permissions off and on again, then reopen Logicull. Keep only one copy of the app on your Mac.
 
 ## Using it
 
@@ -114,7 +119,8 @@ To support another mouse, check its control IDs (Solaar's `solaar show` lists th
 
 - **Nothing happens:** check that the menu shows "connected", that Input Monitoring is granted, and
   that you reopened Logicull after granting it.
-- **Mission Control works but shortcuts and Spaces don't:** grant Accessibility.
+- **Mission Control works but shortcuts and Spaces don't:** grant Accessibility. If it's already on, turn it
+  off and on again (see the note on code signing).
 - **Stopped working after the mouse slept:** choose **Re-apply** or turn the mouse off and on.
   Please open an issue if this happens.
 - **Spaces don't respond:** the Space actions press ⌃← and ⌃→, so those need to be on in

@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         devices.apply(store.mapping)
         devices.start()
+        Log.info("Input Monitoring \(devices.status.inputMonitoringGranted ? "granted" : "not granted"), Accessibility \(ActionRunner.accessibilityGranted ? "granted" : "not granted")")
 
         if store.usesAccessibility && !ActionRunner.accessibilityGranted { ActionRunner.requestAccessibility() }
         refreshStatus()

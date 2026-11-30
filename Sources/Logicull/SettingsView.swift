@@ -43,11 +43,11 @@ struct SettingsView: View {
             Section("Status") {
                 LabeledContent("Input Monitoring") {
                     permission(granted: status.device.inputMonitoringGranted, pane: .inputMonitoring,
-                               note: "Grant, then quit and reopen Logicull")
+                               note: "Grant, then quit and reopen Logicull. Already on? Turn it off and on.")
                 }
                 LabeledContent("Accessibility") {
                     permission(granted: status.accessibilityGranted, pane: .accessibility,
-                               note: "Needed for shortcuts and Spaces")
+                               note: "Needed for shortcuts and Spaces. Already on? Turn it off and on.")
                 }
                 LabeledContent("Mouse") {
                     if let name = status.device.name {
