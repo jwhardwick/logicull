@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds Logicull.app, installs it to ~/Applications and launches it.
+# Builds Logicull.app, installs it and launches it. It replaces the copy in /Applications if there is one,
+# and otherwise goes in ~/Applications.
 #
 # Signing: macOS ties Input Monitoring / Accessibility grants to the app's code signature.
 # An ad-hoc signature changes on every build, so you'd have to re-grant Accessibility each time.
@@ -32,9 +33,11 @@ else
     codesign --force --sign - "$APP"
 fi
 
-mkdir -p "$HOME/Applications"
+DEST="$HOME/Applications"
+if [ -d "/Applications/Logicull.app" ]; then DEST="/Applications"; fi
+mkdir -p "$DEST"
 pkill -x Logicull 2>/dev/null && sleep 0.5 || true
-rm -rf "$HOME/Applications/Logicull.app"
-mv "$APP" "$HOME/Applications/"   # not a copy: macOS could open a second one, with its own permissions
-echo "Installed to ~/Applications/Logicull.app"
-if [ "${NO_LAUNCH:-}" != "1" ]; then open "$HOME/Applications/Logicull.app"; fi
+rm -rf "$DEST/Logicull.app"
+mv "$APP" "$DEST/"   # not a copy: macOS could open a second one, with its own permissions
+echo "Installed to $DEST/Logicull.app"
+if [ "${NO_LAUNCH:-}" != "1" ]; then open "$DEST/Logicull.app"; fi
