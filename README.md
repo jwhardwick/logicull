@@ -1,7 +1,8 @@
 # Logicull
 
-A tiny, open-source replacement for Logi Options+ on macOS. It does the part of Options+ most people
-use: making the **MX Master's thumb button** (and the other buttons) do what you want.
+A tiny, open-source replacement for Logi Options+ on macOS.
+
+I consistently experienced bugs with that the bloated Logitech app, especially when my device woke up.
 
 <img src="Resources/screenshot.png" width="520" alt="Logicull's settings window: actions for the thumb button's click and four swipes, the other buttons, and permission status">
 
