@@ -63,6 +63,7 @@ if ! echo "$RESULT" | grep -q "status: Accepted"; then
 fi
 xcrun stapler staple "$APP"
 spctl --assess --type execute --verbose "$APP"
-ditto -c -k --keepParent "$APP" "$ZIP"
+# Without these flags the zip gets hidden ._ files, and plain `unzip` then breaks the signature.
+ditto -c -k --keepParent --norsrc --noextattr "$APP" "$ZIP"
 rm -rf "$OUT"   # only the zip is needed, and macOS could open a second copy of the app
 shasum -a 256 "$ZIP"
