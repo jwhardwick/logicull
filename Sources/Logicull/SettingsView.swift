@@ -143,7 +143,7 @@ struct ActionPicker: View {
                 Text("Open app…").tag(Choice.openApp)
             }
             .labelsHidden()
-            .frame(width: 190)
+            .frame(width: 190, alignment: .trailing)
 
             if pendingShortcut || isShortcut {
                 ShortcutRecorder(combo: comboBinding, startRecording: pendingShortcut,

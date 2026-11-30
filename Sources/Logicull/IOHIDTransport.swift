@@ -40,16 +40,8 @@ final class IOHIDTransport: HIDPPTransport {
 
     func write(_ bytes: [UInt8]) -> Bool {
         guard !closed else { return false }
-        var result = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(bytes[0]), bytes, bytes.count)
-        if result == kIOReturnNotPermitted || result == kIOReturnNotOpen {
-            // Seen when a mouse connects while the screen is locked. Reopening succeeds but the write is
-            // still refused until unlock, which triggers reapply(). Kept in case the device was never opened.
-            let opened = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
-            Log.info("\(name): write refused (0x\(String(UInt32(bitPattern: result), radix: 16))), reopen returned 0x\(String(UInt32(bitPattern: opened), radix: 16))")
-            if opened == kIOReturnSuccess {
-                result = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(bytes[0]), bytes, bytes.count)
-            }
-        }
+        // macOS refuses this for a mouse that connects while the screen is locked; unlocking triggers reapply().
+        let result = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, CFIndex(bytes[0]), bytes, bytes.count)
         if result != kIOReturnSuccess {
             Log.info("\(name): write failed (0x\(String(UInt32(bitPattern: result), radix: 16)))")
             return false
